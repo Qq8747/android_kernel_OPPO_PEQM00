@@ -61,34 +61,42 @@ jobs:
       - name: Build SukiSU kernel
         run: |
           cd $GITHUB_WORKSPACE/kernel-4.19
-          # 关键修复: OPPO/MTK 内核 Makefile 里写死了 -Werror, clang 12 会把
-          # void* 转 uint32_t、老式函数定义等老代码警告升级为致命错误。
-          # 用内核标准变量 KCFLAGS 在编译参数末尾追加 -Wno-error 覆盖掉它。
-          export KCFLAGS="-Wno-error"
-          # 双保险: 删掉 build_kernel.sh 里残留的 -Werror 参数
+          # 修复1: 屏蔽 clang 不认识的 GCC 警告参数噪音, 让真正的 error 露出来
+          export KCFLAGS="-Wno-error -Wno-unknown-warning-option"
+          # 修复2: 递归替换整个内核树所有 Makefile/Kbuild 里的 -Werror
+          #        (上次只改了顶层, mediatek 等子目录还有 -Werror 残留)
+          find . \( -name Makefile -o -name Kbuild -o -name 'Makefile.*' \) -type f -print0 \
+            | xargs -0 sed -i 's/-Werror/-Wno-error/g' || true
+          # 修复3: 删掉 build_kernel.sh 里残留的 -Werror 参数, 并开启 pipefail
           sed -i '/-Werror/d' build_kernel.sh
-          # 三重保险: 把顶层 Makefile 里的 -Werror 全部替换掉
-          sed -i 's/-Werror/-Wno-error/g' Makefile
-          echo "=== Makefile 里的 Werror 检查 ==="
-          grep -n "Werror" Makefile || echo "(顶层 Makefile 无 Werror)"
-          # 加 pipefail, 让 make 的失败不再被 tee 吞掉
           sed -i 's/^set -eux$/set -euxo pipefail/' build_kernel.sh
-          echo "=== 修改后的脚本开头 ==="
-          head -4 build_kernel.sh
+          echo "=== 残留 Werror 检查(应为空) ==="
+          grep -rn --include=Makefile --include=Kbuild -m1 "Werror" . | head -10 || echo "(已全部清除)"
+          echo "=== 开始编译 ==="
+          set +e
           bash build_kernel.sh
-          echo "=== 检查内核镜像 ==="
-          ls -lh out/arch/arm64/boot/
-          if [ ! -f out/arch/arm64/boot/Image ]; then
-            echo "!!! IMAGE MISSING - 编译失败, 打印最后 80 行日志 !!!"
-            tail -80 build.txt
+          RC=$?
+          set -e
+          echo "========== BUILD EXIT CODE: $RC =========="
+          if [ -f build.txt ]; then
+            echo "========== 所有编译错误(error:) =========="
+            grep -n "error:" build.txt | head -50 || echo "(未发现 error: 行)"
+            echo "========== 日志最后 60 行 =========="
+            tail -60 build.txt
+          fi
+          ls -lh out/arch/arm64/boot/ 2>/dev/null || true
+          if [ $RC -ne 0 ] || [ ! -f out/arch/arm64/boot/Image ]; then
+            echo "!!! BUILD FAILED - 请查看上面的 error 行 !!!"
             exit 1
           fi
           echo "=== IMAGE OK ==="
 
-      - name: Upload kernel to artifact
+      - name: Upload kernel and log to artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sukisu-6893-4.19
           path: |
             kernel-4.19/out/arch/arm64/boot/Image
             kernel-4.19/build.txt
+          if-no-files-found: warn
