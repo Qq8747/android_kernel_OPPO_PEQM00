@@ -1,16 +1,16 @@
-name: build SukiSU kernel - OPPO Reno6 Pro
+name: build SukiSU - Reno6 Pro MT6893
 
 on:
   workflow_dispatch:
 
 jobs:
   build-kernel:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - name: Setup environment
-        uses: daaku/gh-action-apt-install@v4
-        with:
-          packages: libncurses5-dev libncurses-dev libssl-dev device-tree-compiler bc cpio lib32ncurses5-dev lib32z1 build-essential binutils bison ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32readline-dev liblz4-tool libsdl1.2-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev aria2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libncurses5-dev libncurses-dev libssl-dev device-tree-compiler bc cpio lib32ncurses5-dev lib32z1 build-essential binutils bison ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32readline-dev liblz4-tool libsdl1.2-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev aria2
 
       - name: Pull toolchain
         run: |
@@ -21,7 +21,7 @@ jobs:
       - name: Pull clang
         run: |
           cd $HOME
-          git clone --depth=1 https://github.com/dpkg123/clang clang
+          git clone --depth=1 --branch lineage-20.0 https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b clang
 
       - name: Pull kernel source (from original author)
         run: |
@@ -61,10 +61,34 @@ jobs:
       - name: Build SukiSU kernel
         run: |
           cd $GITHUB_WORKSPACE/kernel-4.19
+          # 关键修复: OPPO/MTK 内核 Makefile 里写死了 -Werror, clang 12 会把
+          # void* 转 uint32_t、老式函数定义等老代码警告升级为致命错误。
+          # 用内核标准变量 KCFLAGS 在编译参数末尾追加 -Wno-error 覆盖掉它。
+          export KCFLAGS="-Wno-error"
+          # 双保险: 删掉 build_kernel.sh 里残留的 -Werror 参数
+          sed -i '/-Werror/d' build_kernel.sh
+          # 三重保险: 把顶层 Makefile 里的 -Werror 全部替换掉
+          sed -i 's/-Werror/-Wno-error/g' Makefile
+          echo "=== Makefile 里的 Werror 检查 ==="
+          grep -n "Werror" Makefile || echo "(顶层 Makefile 无 Werror)"
+          # 加 pipefail, 让 make 的失败不再被 tee 吞掉
+          sed -i 's/^set -eux$/set -euxo pipefail/' build_kernel.sh
+          echo "=== 修改后的脚本开头 ==="
+          head -4 build_kernel.sh
           bash build_kernel.sh
+          echo "=== 检查内核镜像 ==="
+          ls -lh out/arch/arm64/boot/
+          if [ ! -f out/arch/arm64/boot/Image ]; then
+            echo "!!! IMAGE MISSING - 编译失败, 打印最后 80 行日志 !!!"
+            tail -80 build.txt
+            exit 1
+          fi
+          echo "=== IMAGE OK ==="
 
       - name: Upload kernel to artifact
         uses: actions/upload-artifact@v4
         with:
           name: sukisu-6893-4.19
-          path: kernel-4.19/out/arch/arm64/boot/*
+          path: |
+            kernel-4.19/out/arch/arm64/boot/Image
+            kernel-4.19/build.txt
