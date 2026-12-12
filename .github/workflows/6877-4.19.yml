@@ -23,7 +23,6 @@ jobs:
           cd $HOME
           git clone --depth=1 --branch lineage-20.0 https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b clang
 
-
       - name: Pull kernel source (from original author)
         run: |
           cd $GITHUB_WORKSPACE
@@ -62,10 +61,26 @@ jobs:
       - name: Build SukiSU kernel
         run: |
           cd $GITHUB_WORKSPACE/kernel-4.19
+          # 修复1: 去掉 -Werror, 避免把警告升级为错误导致编译中断
+          sed -i '/-Werror/d' build_kernel.sh
+          # 修复2: 加 pipefail, 让 make 的失败不再被 tee 吞掉
+          sed -i 's/set -eux/set -euxo pipefail/' build_kernel.sh
+          echo "=== 修改后的 make 命令 ==="
+          grep -n -A3 "make -j" build_kernel.sh
           bash build_kernel.sh
+          echo "=== 检查内核镜像 ==="
+          ls -lh out/arch/arm64/boot/
+          if [ ! -f out/arch/arm64/boot/Image ]; then
+            echo "!!! IMAGE MISSING - 编译失败, 打印最后 80 行日志 !!!"
+            tail -80 build.txt
+            exit 1
+          fi
+          echo "=== IMAGE OK ==="
 
       - name: Upload kernel to artifact
         uses: actions/upload-artifact@v4
         with:
           name: sukisu-6893-4.19
-          path: kernel-4.19/out/arch/arm64/boot/*
+          path: |
+            kernel-4.19/out/arch/arm64/boot/Image
+            kernel-4.19/build.txt
