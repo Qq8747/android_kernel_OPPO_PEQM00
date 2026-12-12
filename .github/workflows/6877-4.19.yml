@@ -1,4 +1,4 @@
-name: build SukiSU kernel - OPPO Reno6 Pro
+name: build SukiSU - Reno6 Pro MT6893
 
 on:
   workflow_dispatch:
