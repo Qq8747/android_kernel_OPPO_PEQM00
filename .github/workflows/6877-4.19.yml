@@ -21,7 +21,8 @@ jobs:
       - name: Pull clang
         run: |
           cd $HOME
-          git clone --depth=1 https://github.com/dpkg123/clang clang
+          git clone --depth=1 --branch lineage-20.0 https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b clang
+
 
       - name: Pull kernel source (from original author)
         run: |
